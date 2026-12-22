@@ -1,0 +1,18 @@
+[package]
+name = "smolextract"
+version = "0.1.0"
+edition = "2024"
+description = "Main content of a web page as Markdown: choose Blocks, then render them from the page's own markup"
+license = "MIT"
+repository = "https://github.com/rocrp/smolextract"
+publish = false
+
+[dependencies]
+dom_smoothie = "0.19.0"
+ego-tree = "0.11"
+htmd = "0.5.6"
+regex = "1.13.1"
+scraper = "0.29.0"
+tracing = "0.1.44"
+trafilatura = "0.6.1"
+url = "2.5.8"
