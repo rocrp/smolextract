@@ -7,7 +7,7 @@ let page = smolextract::extract(html, url, Some(title)).ok_or("no content")?;
 println!("{}", page.markdown); // page.blocks, page.selector
 ```
 
-A Selector decides which Blocks of the page to keep; the Markdown is always rendered from the page's own markup. [GLOSSARY.md](GLOSSARY.md) defines the terms and [docs/adr](docs/adr) holds the decisions. `html_to_markdown` is the converter alone, for HTML that is content already.
+Four Selectors propose which Blocks of the page to keep and a small built-in model settles it; the Markdown is always rendered from the page's own markup. [GLOSSARY.md](GLOSSARY.md) defines the terms and [docs/adr](docs/adr) holds the decisions. `html_to_markdown` is the converter alone, for HTML that is content already.
 
 Fetching, site-specific readers and metadata are the caller's.
 
@@ -25,25 +25,26 @@ just extract page.html --url https://example.com/a --blocks    # the kept Blocks
 just extract page.html --url https://example.com/a --evidence  # the Selector's own text
 ```
 
-If the output is wrong, `--evidence` tells whether the Selector chose badly or Alignment and Rendering did.
+If the output is wrong, compare `--evidence`, which the model started from, with `--blocks`, which it kept.
 
 ## Results
 
-Mean scores on [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark), measured on 2026-12-22. The baseline picks content the same way but converts the HTML that `trafilatura` rebuilds, as described in [the rendering decision](docs/adr/20261222-render-markdown-from-the-source-dom.md).
+Mean scores on pages the model was not trained on, measured on 2026-12-22. *Before* is the same library without the model.
 
-| pages | n | recall | precision | F1 |
+| pages | n | recall | F1 | recall below 0.5 |
 |---|---|---|---|---|
-| dev, baseline | 1476 | 0.900 | 0.827 | 0.829 |
-| dev, smolextract | 1476 | 0.912 | 0.834 | 0.840 |
-| test, baseline | 505 | 0.911 | 0.859 | 0.854 |
-| test, smolextract | 505 | 0.918 | 0.862 | 0.860 |
+| [WebMainBench](https://github.com/opendatalab/WebMainBench), before | 3708 | 0.882 | 0.818 | 8.7% |
+| WebMainBench | 3708 | 0.936 | 0.868 | 3.5% |
+| [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) test, before | 505 | 0.905 | 0.862 | 7.3% |
+| WCXB test | 505 | 0.957 | 0.894 | 2.2% |
 
-The evaluation runs inside a private project and is not in this repository. WCXB is by Murrough Foley, licensed CC BY 4.0.
+[training](training/README.md) tells how to train the model and measure this again. It was trained on part of WebMainBench (Apache-2.0) and of WCXB (by Murrough Foley, CC BY 4.0).
 
 ## Known limits
 
 - Text that a page repeats can be matched to the wrong copy, such as one in a sidebar.
 - A leading heading is left out as the title only when it equals the title. A title with the site's name after it is not recognised.
+- The model can be wrong in ways no rule explains. The remedy is more labelled pages, not an exception for one page.
 
 ## License
 

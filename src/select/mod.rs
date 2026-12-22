@@ -75,15 +75,30 @@ impl Candidate {
     }
 }
 
+pub(crate) struct Choice {
+    pub chosen: Candidate,
+    /// The evidence of precision, recall, readability and semantic, where they
+    /// found content.
+    pub evidence: [Option<String>; 4],
+}
+
 /// Settle on one Candidate for the repaired page, or none if it has no content.
 /// `title` is the page's title where the caller knows it; without one each
 /// Selector goes by the title it reads.
-pub(crate) fn choose(html: &str, url: &str, title: Option<&str>) -> Option<Candidate> {
-    let mut chosen = Contest::new(html, url, title).run()?;
+pub(crate) fn choose(html: &str, url: &str, title: Option<&str>) -> Option<Choice> {
+    let contest = Contest::new(html, url, title);
+    let mut chosen = contest.run()?;
     if let Some(title) = title {
         chosen.title = title.to_string();
     }
-    Some(chosen)
+    let candidates = [
+        contest.precision(),
+        contest.recall(),
+        contest.readability(),
+        contest.semantic(),
+    ];
+    let evidence = candidates.map(|candidate| Some(candidate?.evidence));
+    Some(Choice { chosen, evidence })
 }
 
 struct ReadabilityRun {
@@ -96,8 +111,10 @@ struct Contest<'a> {
     url: &'a str,
     title: Option<&'a str>,
     // Each is slow and asked for more than once.
+    precision: OnceCell<Option<Candidate>>,
     recall: OnceCell<Option<Candidate>>,
     readability: OnceCell<Option<ReadabilityRun>>,
+    semantic: OnceCell<Option<Candidate>>,
 }
 
 impl<'a> Contest<'a> {
@@ -106,8 +123,10 @@ impl<'a> Contest<'a> {
             html,
             url,
             title,
+            precision: OnceCell::new(),
             recall: OnceCell::new(),
             readability: OnceCell::new(),
+            semantic: OnceCell::new(),
         }
     }
 
@@ -149,7 +168,7 @@ impl<'a> Contest<'a> {
     /// precision left out (a blockquote's tail, or prose the semantic walker
     /// holds); recall alone when precision yields nothing.
     fn trafilatura(&self, semantic: Option<&Candidate>) -> Option<Candidate> {
-        let Some(precision) = self.run_trafilatura(Selector::TrafilaturaPrecision) else {
+        let Some(precision) = self.precision() else {
             tracing::debug!(url = self.url, "precision extraction unavailable");
             let recall = self.recall()?;
             let structured_peer = semantic.cloned().or_else(|| self.readability());
@@ -199,6 +218,12 @@ impl<'a> Contest<'a> {
         ))
     }
 
+    fn precision(&self) -> Option<Candidate> {
+        self.precision
+            .get_or_init(|| self.run_trafilatura(Selector::TrafilaturaPrecision))
+            .clone()
+    }
+
     fn recall(&self) -> Option<Candidate> {
         self.recall
             .get_or_init(|| self.run_trafilatura(Selector::TrafilaturaRecall))
@@ -241,8 +266,12 @@ impl<'a> Contest<'a> {
     }
 
     fn semantic(&self) -> Option<Candidate> {
-        let (title, content) = semantic::semantic_extract(self.html, self.url, self.title)?;
-        Some(Candidate::new(Selector::Semantic, title, &content, None))
+        self.semantic
+            .get_or_init(|| {
+                let (title, content) = semantic::semantic_extract(self.html, self.url, self.title)?;
+                Some(Candidate::new(Selector::Semantic, title, &content, None))
+            })
+            .clone()
     }
 
     fn whole_body(&self) -> Option<Candidate> {

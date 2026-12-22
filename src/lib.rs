@@ -1,8 +1,9 @@
 //! Turns a fetched web page into the Markdown of its main content.
 //!
-//! A Selector decides which Blocks of the page to keep. Whatever it writes is
-//! only matched back to the page; the Markdown is always rendered from the
-//! page's own markup. `GLOSSARY.md` defines the terms.
+//! Four Selectors each propose which Blocks of the page to keep. Whatever they
+//! write is only matched back to the page, where a small model settles the
+//! choice. The Markdown is always rendered from the page's own markup.
+//! `GLOSSARY.md` defines the terms.
 //!
 //! ```
 //! let html = "<title>Notes</title><nav>Home</nav><article><h1>Notes</h1>\
@@ -33,6 +34,7 @@ macro_rules! regex {
 
 mod align;
 mod markdown;
+mod model;
 mod render;
 mod repair;
 mod select;
@@ -41,6 +43,9 @@ mod source_dom;
 mod text;
 
 pub use markdown::{has_populated_table, html_to_markdown};
+#[cfg(feature = "training")]
+#[doc(hidden)]
+pub use model::{Observation, observe};
 pub use select::Selector;
 /// localwebrs's tests of the semantic walker call it directly.
 #[doc(hidden)]
@@ -54,6 +59,8 @@ pub struct Extraction {
     pub markdown: String,
     /// The Blocks the Markdown was rendered from, in document order.
     pub blocks: Vec<Block>,
+    /// The Selector whose Candidate the model started from. `BodyFallback` means
+    /// that none recognised the Main Content.
     pub selector: Selector,
     /// The title given to [`extract`], else the one the Selector read.
     pub title: String,
@@ -61,7 +68,7 @@ pub struct Extraction {
     pub images: usize,
     /// Present when `trafilatura` ran for the chosen Selection.
     pub metadata: Option<Metadata>,
-    /// The Selector's own Markdown, to tell a bad Selection from bad Alignment.
+    /// That Selector's own Markdown, to tell what the model changed.
     pub evidence: String,
 }
 
@@ -81,11 +88,12 @@ pub struct Block {
 /// Returns `None` when the page holds no text to keep.
 pub fn extract(html: &str, url: &str, title: Option<&str>) -> Option<Extraction> {
     let repaired = repair::repair(html);
-    let chosen = select::choose(&repaired, url, title)?;
+    let select::Choice { chosen, evidence } = select::choose(&repaired, url, title)?;
 
     let doc = source_dom::parse(&repaired);
     let dom = source_dom::SourceDom::new(&doc);
-    let mut kept = selection::select(&dom, &chosen.evidence);
+    let current = selection::select(&dom, &chosen.evidence);
+    let mut kept = model::select(&doc, &dom, &evidence, current);
     drop_title(&dom, &mut kept, &chosen.title);
     let images = match chosen.selector {
         Selector::BodyFallback => Default::default(),

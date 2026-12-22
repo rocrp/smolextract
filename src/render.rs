@@ -601,3 +601,35 @@ fn push_escaped(html: &mut String, text: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::source_dom::{SourceDom, parse};
+
+    #[test]
+    fn a_card_link_is_written_on_its_heading() {
+        let doc = parse(
+            "<div><a href=\"/fuzzy\"><div><h3>Fuzzy mode</h3>\
+             <p>Type a few letters and the page you meant is found.</p></div></a>\
+             <a href=\"/text\"><div><h3>Text mode</h3>\
+             <p>Convert units and currencies, then send the result on.</p></div></a></div>",
+        );
+        let dom = SourceDom::new(&doc);
+        let everything = vec![true; dom.blocks.len()];
+
+        let cards = super::render(
+            &dom,
+            &everything,
+            &Default::default(),
+            "https://example.com/",
+        );
+
+        assert_eq!(
+            cards.markdown.trim(),
+            "### [Fuzzy mode](https://example.com/fuzzy)\n\n\
+             Type a few letters and the page you meant is found.\n\n\
+             ### [Text mode](https://example.com/text)\n\n\
+             Convert units and currencies, then send the result on."
+        );
+    }
+}

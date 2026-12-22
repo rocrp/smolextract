@@ -32,6 +32,10 @@ _Avoid_: extractor, CSS selector
 The **Selection** one **Selector** proposes, before one is settled on for the page.
 _Avoid_: variant, vote (one Candidate's say on one Block)
 
+**Model**:
+The **Selector** that settles the **Selection**. It judges each **Block** by the page's markup and by which **Candidates** hold it.
+_Avoid_: classifier, vote
+
 **Alignment**:
 Finding the **Blocks** of the **Source DOM** that a **Selector**'s text came from, by matching the text.
 _Avoid_: marking, numbering, tracing

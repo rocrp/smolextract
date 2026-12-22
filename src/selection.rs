@@ -36,8 +36,8 @@ fn evidence_tokens(markdown: &str) -> Tokens {
     tokenizer.finish()
 }
 
-/// Which Blocks of `dom` are kept, given the Markdown of the chosen Selector.
-pub(crate) fn select(dom: &SourceDom, evidence: &str) -> Vec<bool> {
+/// How many words of each Block a Selector's Markdown holds.
+fn found(dom: &SourceDom, evidence: &str) -> Vec<usize> {
     let fragments: Vec<_> = dom.fragments.iter().map(|f| f.tokens.clone()).collect();
     let used = align(&dom.tokens, &fragments, &evidence_tokens(evidence));
     let mut found = vec![0; dom.blocks.len()];
@@ -47,6 +47,21 @@ pub(crate) fn select(dom: &SourceDom, evidence: &str) -> Vec<bool> {
             .filter(|used| **used)
             .count();
     }
+    found
+}
+
+/// The same as a share of the Block, 0 for one without words.
+pub(crate) fn shares(dom: &SourceDom, evidence: &str) -> Vec<f64> {
+    dom.blocks
+        .iter()
+        .zip(found(dom, evidence))
+        .map(|(block, found)| found as f64 / block.tokens.max(1) as f64)
+        .collect()
+}
+
+/// Which Blocks of `dom` are kept, given the Markdown of the chosen Selector.
+pub(crate) fn select(dom: &SourceDom, evidence: &str) -> Vec<bool> {
+    let found = found(dom, evidence);
     let mut kept: Vec<bool> = dom
         .blocks
         .iter()
@@ -62,6 +77,12 @@ pub(crate) fn select(dom: &SourceDom, evidence: &str) -> Vec<bool> {
     keep_unsure(dom, &found, &mut kept);
     keep_headings(dom, &mut kept);
     kept
+}
+
+/// Add to a Selection that was made Block by Block what belongs to it.
+pub(crate) fn complete(dom: &SourceDom, kept: &mut [bool]) {
+    keep_unsure(dom, &vec![0; dom.blocks.len()], kept);
+    keep_headings(dom, kept);
 }
 
 /// A Block without words, such as `* * *` or `{}`, cannot be found in any

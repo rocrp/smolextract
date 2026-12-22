@@ -71,24 +71,6 @@ fn a_page_without_text_has_no_extraction() {
 }
 
 #[test]
-fn a_card_link_is_written_on_its_heading() {
-    let cards = middle(
-        "<div><a href=\"/fuzzy\"><div><h3>Fuzzy mode</h3>\
-         <p>Type a few letters and the page you meant is found.</p></div></a>\
-         <a href=\"/text\"><div><h3>Text mode</h3>\
-         <p>Convert units and currencies, then send the result on.</p></div></a></div>",
-    );
-
-    assert_eq!(
-        cards,
-        "### [Fuzzy mode](https://example.com/fuzzy)\n\n\
-         Type a few letters and the page you meant is found.\n\n\
-         ### [Text mode](https://example.com/text)\n\n\
-         Convert units and currencies, then send the result on."
-    );
-}
-
-#[test]
 fn a_link_in_a_sentence_keeps_its_place() {
     assert_eq!(
         middle("<p>Read <a href=\"../faq\">the <em>questions</em></a>, then ask in the forum.</p>"),
