@@ -16,6 +16,10 @@ _Avoid_: paragraph, node, segment
 What a reader opened the page for, whatever kind of page it is: the article, the posts of a thread, the entries of a listing.
 _Avoid_: article (one kind of page), body (an HTML element)
 
+**Entry**:
+One of several like-shaped parts that make up the **Main Content** of a home, product or listing page: a card, a quote, a question with its answer.
+_Avoid_: item, teaser (often **Chrome**)
+
 **Chrome**:
 Everything on the page that is not **Main Content**: navigation, footers, related links, prompts to subscribe.
 _Avoid_: boilerplate, noise, junk

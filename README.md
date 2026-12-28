@@ -29,14 +29,14 @@ If the output is wrong, compare `--evidence`, which the model started from, with
 
 ## Results
 
-Mean scores on pages the model was not trained on, measured on 2026-12-22. *Before* is the same library without the model.
+Mean scores on pages the model was not trained on, measured on 2026-12-28. *Before* is the same library without the model.
 
 | pages | n | recall | F1 | recall below 0.5 |
 |---|---|---|---|---|
 | [WebMainBench](https://github.com/opendatalab/WebMainBench), before | 3708 | 0.882 | 0.818 | 8.7% |
-| WebMainBench | 3708 | 0.936 | 0.868 | 3.5% |
+| WebMainBench | 3708 | 0.943 | 0.871 | 2.8% |
 | [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) test, before | 505 | 0.905 | 0.862 | 7.3% |
-| WCXB test | 505 | 0.957 | 0.894 | 2.2% |
+| WCXB test | 505 | 0.971 | 0.899 | 1.6% |
 
 [training](training/README.md) tells how to train the model and measure this again. It was trained on part of WebMainBench (Apache-2.0) and of WCXB (by Murrough Foley, CC BY 4.0).
 
