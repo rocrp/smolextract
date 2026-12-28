@@ -238,3 +238,75 @@ fn like_items_that_only_styling_separates_stay_apart() {
         "1994 2h 22m is all the film page says about it, unfortunately."
     );
 }
+
+/// Six cards, each one link, then questions with their answers.
+#[test]
+fn a_home_page_keeps_its_cards_and_answers() {
+    let cards = [
+        (
+            "Works offline",
+            "Every page stays on your own disk, so nothing is lost when a site goes away.",
+        ),
+        (
+            "Full search",
+            "Find any word of any page that you have read, also years later.",
+        ),
+        (
+            "Small files",
+            "A year of reading fits into less than one gigabyte.",
+        ),
+        (
+            "Open format",
+            "The files are plain text and can be read by any other tool.",
+        ),
+        (
+            "No account",
+            "Nothing leaves your machine and nobody has to sign up.",
+        ),
+        (
+            "Any browser",
+            "There is one small extension for each of them.",
+        ),
+    ];
+    let answers = [
+        (
+            "Is it free?",
+            "Yes, for one person on any number of machines.",
+        ),
+        (
+            "Is it slow?",
+            "No, pages are written after they have been shown.",
+        ),
+        (
+            "Can I move my files?",
+            "Yes, copy the folder and open it on the other machine.",
+        ),
+    ];
+    let card = |(title, text)| {
+        format!("<a class=\"product-card\" href=\"/more\"><h3>{title}</h3><p>{text}</p></a>")
+    };
+    let answer =
+        |(title, text)| format!("<div class=\"faq-item\"><h3>{title}</h3><p>{text}</p></div>");
+    let html = format!(
+        "<html><head><title>Recorder</title></head><body>\
+         <nav><ul><li><a href=\"/\">Home</a></li><li><a href=\"/blog\">Blog</a></li></ul></nav>\
+         <section class=\"hero\"><h1>Recorder</h1><p>{LEAD}</p></section>\
+         <section class=\"features\"><h2>Features</h2><div class=\"grid\">{}</div></section>\
+         <section class=\"faq\"><h2>Questions</h2>{}</section>\
+         <footer><p>Copyright notice</p></footer></body></html>",
+        cards.map(card).concat(),
+        answers.map(answer).concat()
+    );
+
+    let page = extract(&html, "https://example.com/", Some("Recorder"))
+        .unwrap()
+        .markdown;
+
+    for (title, text) in cards.iter().chain(&answers) {
+        assert!(
+            page.contains(title) && page.contains(text),
+            "{title} is missing:\n{page}"
+        );
+    }
+    assert!(!page.contains("Blog") && !page.contains("Copyright"));
+}

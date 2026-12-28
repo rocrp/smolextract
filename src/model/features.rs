@@ -7,7 +7,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use ego_tree::{NodeId, NodeRef};
 use scraper::{Html, Node};
 
-use crate::source_dom::{self, Kind, SourceDom};
+use super::page::{LONG_BLOCK, Page};
+use crate::source_dom::{self, BlockNode, Kind, SourceDom};
 
 /// Parts of an element's name, id, class or role that hint at its purpose.
 const HINTS: &[&str] = &[
@@ -92,6 +93,11 @@ const NEIGHBOURS: [isize; 6] = [-3, -2, -1, 1, 2, 3];
 const WINDOWS: [usize; 3] = [3, 10, 30];
 /// Blocks are alike when this many elements, from their own outwards, are.
 const LIKENESS: [usize; 2] = [1, 3];
+/// From this many on, elements of one shape in one parent are entries: the
+/// cards of a home page, the rows of a listing, questions with their answers.
+pub(super) const ENTRIES: usize = 3;
+/// Blocks are alike in outline when this many elements outwards have one shape.
+const OUTLINE: usize = 3;
 
 /// The share of a Block kept by each of the four Candidates, whether the
 /// current Selection keeps it, and the share of it that is link text.
@@ -104,6 +110,34 @@ struct Element {
     hints: u64,
     container: Option<usize>,
     signature: u64,
+    /// The same for all elements of one shape in one parent.
+    siblings: u64,
+}
+
+/// The name of an element and its classes. Classes with a digit in them often
+/// number the entries, so they do not count.
+fn shape(node: &NodeRef<Node>) -> Option<u64> {
+    let element = node.value().as_element()?;
+    let mut hasher = DefaultHasher::new();
+    element.name().hash(&mut hasher);
+    let classes = element.attr("class").unwrap_or_default();
+    for class in classes.split_whitespace() {
+        if !class.contains(|c: char| c.is_ascii_digit()) {
+            class.hash(&mut hasher);
+        }
+    }
+    Some(hasher.finish())
+}
+
+/// The same for Blocks that play the same part in entries of the same kind.
+pub(super) fn outline(block: &BlockNode) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    std::iter::once(block.node)
+        .chain(block.node.ancestors())
+        .filter_map(|node| shape(&node))
+        .take(OUTLINE)
+        .for_each(|shape| shape.hash(&mut hasher));
+    hasher.finish()
 }
 
 impl Element {
@@ -125,10 +159,14 @@ impl Element {
             .fold(0, |hints, (at, _)| hints | 1 << at);
         let mut hasher = DefaultHasher::new();
         described.hash(&mut hasher);
+        let mut siblings = DefaultHasher::new();
+        node.parent().map(|parent| parent.id()).hash(&mut siblings);
+        shape(node).hash(&mut siblings);
         Some(Self {
             hints,
             container: CONTAINERS.iter().position(|container| *container == name),
             signature: hasher.finish(),
+            siblings: siblings.finish(),
         })
     }
 }
@@ -165,12 +203,44 @@ impl Sum {
     }
 }
 
-fn log(count: f64) -> f64 {
+/// Elements of one shape in one parent, and the Blocks in them.
+#[derive(Default)]
+struct Siblings {
+    members: usize,
+    sum: Sum,
+    headings: f64,
+    long: f64,
+}
+
+impl Siblings {
+    fn features(&self, distance: usize, page: &Sum) -> impl Iterator<Item = f64> + '_ {
+        let members = self.members as f64;
+        [
+            distance as f64,
+            log(members),
+            log(self.sum.tokens),
+            log(self.sum.tokens / members),
+            self.sum.blocks / members,
+            self.headings / members,
+            self.long / self.sum.tokens.max(1.),
+            self.sum.tokens / page.tokens.max(1.),
+        ]
+        .into_iter()
+        .chain(self.sum.means())
+    }
+}
+
+pub(super) fn log(count: f64) -> f64 {
     count.ln_1p()
 }
 
-fn flag(is: bool) -> f64 {
+pub(super) fn flag(is: bool) -> f64 {
     f64::from(u8::from(is))
+}
+
+pub(super) fn ends_sentence(text: &str) -> bool {
+    text.trim_end()
+        .ends_with(['.', '。', '!', '！', '?', '？', ':', '：', '…'])
 }
 
 /// Letters of each Block, and those of them inside links.
@@ -214,6 +284,7 @@ pub(super) fn features(
     dom: &SourceDom,
     candidates: &[Option<Vec<f64>>; 4],
     current: &[bool],
+    url: &str,
 ) -> Vec<Vec<f32>> {
     let count = dom.blocks.len();
     let letters = letters(doc, dom);
@@ -273,6 +344,42 @@ pub(super) fn features(
             sum.add(tokens[at], &signals[at]);
         }
     }
+    let mut siblings: HashMap<u64, Siblings> = HashMap::new();
+    for element in elements.values() {
+        siblings.entry(element.siblings).or_default().members += 1;
+    }
+    for at in 0..count {
+        for id in &paths[at] {
+            let siblings = siblings.entry(elements[id].siblings).or_default();
+            siblings.sum.add(tokens[at], &signals[at]);
+            siblings.headings += flag(matches!(dom.blocks[at].kind, Kind::Heading(_)));
+            if dom.blocks[at].tokens >= LONG_BLOCK {
+                siblings.long += tokens[at];
+            }
+        }
+    }
+    // The entries each Block is in, from the innermost outwards.
+    let entries: Vec<Vec<(usize, &Siblings)>> = paths
+        .iter()
+        .map(|path| {
+            let around = path.iter().map(|id| &siblings[&elements[id].siblings]);
+            let around = around.enumerate().skip(1);
+            around.filter(|(_, s)| s.members >= ENTRIES).collect()
+        })
+        .collect();
+    let about = Page {
+        dom,
+        texts: &texts,
+        linked: &signals.iter().map(|s| s[LINKED]).collect::<Vec<_>>(),
+        votes: &signals
+            .iter()
+            .map(|s| s[..4].iter().sum())
+            .collect::<Vec<_>>(),
+        in_entry: &entries.iter().map(|e| !e.is_empty()).collect::<Vec<_>>(),
+        current,
+        url,
+    }
+    .features();
 
     (0..count)
         .map(|at| {
@@ -296,7 +403,7 @@ pub(super) fn features(
                 log(page.tokens),
                 paths[at].len() as f64,
                 repeats[texts[at].as_str()],
-                flag(text.ends_with(['.', '。', '!', '！', '?', '？', ':', '：', '…'])),
+                flag(ends_sentence(text)),
                 flag(text.starts_with(char::is_uppercase)),
                 text.chars().filter(char::is_ascii_digit).count() as f64 / letters[at].0.max(1.),
                 flag(text.contains('©')),
@@ -333,6 +440,20 @@ pub(super) fn features(
                 row.extend([log(alike.blocks), log(alike.tokens)]);
                 row.extend(alike.means());
             }
+            row.push(log(
+                siblings[&elements[&paths[at][0]].siblings].members as f64
+            ));
+            let innermost = entries[at].first();
+            let largest = entries[at]
+                .iter()
+                .max_by(|a, b| a.1.sum.tokens.total_cmp(&b.1.sum.tokens));
+            for entries in [innermost, largest] {
+                match entries {
+                    Some((distance, siblings)) => row.extend(siblings.features(*distance, &page)),
+                    None => row.extend([-1.; 8 + SIGNALS]),
+                }
+            }
+            row.extend(&about);
             row.into_iter().map(|value| value as f32).collect()
         })
         .collect()

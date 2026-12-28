@@ -2,12 +2,15 @@
 //! Blocks people kept, and goes by the page's markup and by what the
 //! Candidates chose.
 
+use std::collections::HashMap;
+
 use scraper::Html;
 
 use crate::selection;
 use crate::source_dom::SourceDom;
 
 mod features;
+mod page;
 mod trees;
 
 /// From this many words on, a Selection the model largely agrees with is only
@@ -16,17 +19,21 @@ mod trees;
 const LONG: usize = 3000;
 const AGREEMENT: f64 = 0.6;
 const DRASTIC: usize = 10;
+/// How far below zero the mean score of like-shaped Blocks may be before the
+/// model is believed that they are Chrome.
+const DOUBT: f64 = 0.5;
 
 fn rows(
     doc: &Html,
     dom: &SourceDom,
     evidence: &[Option<String>; 4],
     current: &[bool],
+    url: &str,
 ) -> Vec<Vec<f32>> {
     let shares = evidence
         .each_ref()
         .map(|evidence| Some(selection::shares(dom, evidence.as_ref()?)));
-    features::features(doc, dom, &shares, current)
+    features::features(doc, dom, &shares, current, url)
 }
 
 /// Which Blocks to keep, given the `evidence` of the four Candidates and the
@@ -36,18 +43,40 @@ pub(crate) fn select(
     dom: &SourceDom,
     evidence: &[Option<String>; 4],
     current: Vec<bool>,
+    url: &str,
 ) -> Vec<bool> {
     let trees = &*trees::BLOCKS;
-    let mut kept: Vec<bool> = rows(doc, dom, evidence, &current)
+    let scores: Vec<f32> = rows(doc, dom, evidence, &current, url)
         .iter()
-        .map(|row| trees.score(row) > 0.)
+        .map(|row| trees.score(row))
         .collect();
+    let mut kept: Vec<bool> = scores.iter().map(|score| *score > 0.).collect();
+    keep_entries(dom, &scores, &mut kept, &current);
     if is_drastic(dom, &kept, &current) {
         return current;
     }
     add_to_long(dom, &mut kept, &current);
     selection::complete(dom, &mut kept);
     kept
+}
+
+/// Like-shaped Blocks stay together: those the `current` Selection holds are
+/// kept unless the model is fairly sure of them on average. Taken one by one,
+/// the cards and answers it slightly doubts would leave holes in a page.
+fn keep_entries(dom: &SourceDom, scores: &[f32], kept: &mut [bool], current: &[bool]) {
+    let outlines: Vec<u64> = dom.blocks.iter().map(features::outline).collect();
+    let mut alike: HashMap<u64, (usize, f64, f64)> = HashMap::new();
+    for ((outline, block), score) in outlines.iter().zip(&dom.blocks).zip(scores) {
+        let weight = features::log(block.tokens as f64);
+        let (blocks, weights, sum) = alike.entry(*outline).or_default();
+        *blocks += 1;
+        *weights += weight;
+        *sum += weight * f64::from(*score);
+    }
+    for (at, outline) in outlines.iter().enumerate() {
+        let (blocks, weights, sum) = alike[outline];
+        kept[at] |= current[at] && blocks >= features::ENTRIES && sum >= -DOUBT * weights;
+    }
 }
 
 fn words(dom: &SourceDom, keeps: impl Fn(usize) -> bool) -> usize {
@@ -94,7 +123,7 @@ pub fn observe(html: &str, url: &str, reference: &str) -> Option<Observation> {
     let doc = crate::source_dom::parse(&repaired);
     let dom = SourceDom::new(&doc);
     let current = selection::select(&dom, &choice.chosen.evidence);
-    let rows = rows(&doc, &dom, &choice.evidence, &current);
+    let rows = rows(&doc, &dom, &choice.evidence, &current, url);
     let trees = &*trees::BLOCKS;
     let scores = rows
         .iter()
@@ -169,7 +198,7 @@ mod tests {
     fn the_model_was_trained_on_these_features() {
         let doc = crate::source_dom::parse("<p>One line.</p>");
         let dom = SourceDom::new(&doc);
-        let rows = rows(&doc, &dom, &[None, None, None, None], &[false]);
+        let rows = rows(&doc, &dom, &[None, None, None, None], &[false], "");
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].len(), trees::BLOCKS.features);

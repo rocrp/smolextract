@@ -93,7 +93,7 @@ pub fn extract(html: &str, url: &str, title: Option<&str>) -> Option<Extraction>
     let doc = source_dom::parse(&repaired);
     let dom = source_dom::SourceDom::new(&doc);
     let current = selection::select(&dom, &chosen.evidence);
-    let mut kept = model::select(&doc, &dom, &evidence, current);
+    let mut kept = model::select(&doc, &dom, &evidence, current, url);
     drop_title(&dom, &mut kept, &chosen.title);
     let images = match chosen.selector {
         Selector::BodyFallback => Default::default(),

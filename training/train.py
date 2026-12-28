@@ -33,7 +33,9 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 ROOT = pathlib.Path(__file__).parent.parent
 MODEL = ROOT / "src/model/blocks.bin"
 FOLDS = 4
-SETTINGS = {"max_iter": 300, "max_leaf_nodes": 31, "learning_rate": 0.08, "min_samples_leaf": 50, "random_state": 0}
+SETTINGS = {"max_iter": 300, "max_leaf_nodes": 31, "learning_rate": 0.08, "min_samples_leaf": 50, "max_features": 0.5}
+# Which pages of entries one fit gets right is partly luck, so several are averaged.
+SEEDS = range(3)
 LEAF = 255
 
 
@@ -172,21 +174,31 @@ class Blocks:
         return f1.mean(), recall.mean(), (recall < 0.5).mean()
 
 
-def train(blocks: Blocks, use) -> HistGradientBoostingClassifier:
-    model = HistGradientBoostingClassifier(**SETTINGS)
-    return model.fit(blocks.rows[use], blocks.wanted[use], sample_weight=blocks.weight[use])
+def train(blocks: Blocks, use) -> list[HistGradientBoostingClassifier]:
+    rows, wanted, weight = blocks.rows[use], blocks.wanted[use], blocks.weight[use]
+    models = [HistGradientBoostingClassifier(**SETTINGS, random_state=seed) for seed in SEEDS]
+    return [model.fit(rows, wanted, sample_weight=weight) for model in models]
 
 
-def write(model: HistGradientBoostingClassifier, threshold: float) -> None:
+def predict(models: list[HistGradientBoostingClassifier], rows) -> np.ndarray:
+    """The log-odds that a Block is Main Content."""
+    return np.mean([model.decision_function(rows) for model in models], axis=0)
+
+
+def odds(threshold: float) -> float:
+    return np.log(threshold / (1 - threshold))
+
+
+def write(models: list[HistGradientBoostingClassifier], threshold: float) -> None:
     """The format is described in src/model/trees.rs. Above 0 means keep."""
-    start = model._baseline_prediction.item() - np.log(threshold / (1 - threshold))
-    trees = [stage[0].nodes for stage in model._predictors]
-    out = struct.pack("<HHf", model.n_features_in_, len(trees), start)
+    start = np.mean([model._baseline_prediction.item() for model in models]) - odds(threshold)
+    trees = [stage[0].nodes for model in models for stage in model._predictors]
+    out = struct.pack("<HHf", models[0].n_features_in_, len(trees), start)
     for nodes in trees:
         out += struct.pack("<B", len(nodes))
         for node in nodes:
             if node["is_leaf"]:
-                out += struct.pack("<BBBf", LEAF, 0, 0, node["value"])
+                out += struct.pack("<BBBf", LEAF, 0, 0, node["value"] / len(models))
             else:
                 # Down, so that no f32 above the threshold goes left.
                 limit = np.float32(node["num_threshold"])
@@ -202,16 +214,16 @@ def fit(args) -> None:
     likely = np.zeros(len(blocks.page))
     for fold in range(FOLDS):
         held = blocks.fold == fold
-        likely[held] = train(blocks, ~held).predict_proba(blocks.rows[held])[:, 1]
+        likely[held] = predict(train(blocks, ~held), blocks.rows[held])
     thresholds = [round(at, 2) for at in np.arange(0.2, 0.61, 0.05)]
-    threshold = max(thresholds, key=lambda at: blocks.score(likely >= at)[0])
+    threshold = max(thresholds, key=lambda at: blocks.score(likely >= odds(at))[0])
     print(f"{len(pages)} pages, {len(likely)} Blocks, {blocks.rows.shape[1]} features; threshold {threshold}")
-    for name, kept in (("without the model", blocks.current), ("cross-validated", likely >= threshold)):
+    for name, kept in (("without the model", blocks.current), ("cross-validated", likely >= odds(threshold))):
         print("{}: F1 {:.4f}, recall {:.4f}, recall below 0.5 on {:.1%}".format(name, *blocks.score(kept)))
 
-    model = train(blocks, np.ones(len(likely), bool))
-    write(model, threshold)
-    sure = model.predict_proba(blocks.rows)[:, 1] >= threshold
+    models = train(blocks, np.ones(len(likely), bool))
+    write(models, threshold)
+    sure = predict(models, blocks.rows) >= odds(threshold)
     differs = (Blocks(args, pages).scores > 0) != sure
     print(f"{MODEL.name}: {MODEL.stat().st_size} bytes; Rust decides differently on {differs.sum()} Blocks")
 
